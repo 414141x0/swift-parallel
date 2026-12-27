@@ -30,7 +30,8 @@ extension MutableSpan where Element: ConvertibleToBytes & ConvertibleFromBytes &
     ///         for i in rows.indices { rows[i] = color(at: place.lowerBound + i) }
     ///     }
     /// - Parameters:
-    ///   - size: How many elements a part has. If there is little to do for each, there should be enough for some microseconds.
+    ///   - size: How many elements a part has. If there is little to do for each, there should be enough for some microseconds. And if tasks read
+    ///     from objects, parts that need different ones are best: cores that count references to the same object wait for each other.
     ///   - workers: How many parts are in work at the same time.
     ///   - body: Is given which elements of the whole a part has, and the part itself.
     @inlinable @concurrent public mutating func concurrentForEach<E: Error>(partsOf size: Int, workers: Int = Parallel.cores, _ body: @Sendable (Range<Int>, inout MutableSpan<Element>) throws(E) -> Void) async throws(E) {
