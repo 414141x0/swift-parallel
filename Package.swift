@@ -8,7 +8,7 @@ let settings: [SwiftSetting] = [
 
 let package = Package(
     name: "swift-parallel",
-    platforms: [.macOS("27.0"), .iOS("27.0"), .tvOS("27.0"), .visionOS("27.0")],
+    platforms: [.macOS("27.0"), .iOS("27.0"), .tvOS("27.0"), .watchOS("27.0"), .visionOS("27.0")],
     products: [.library(name: "Parallel", targets: ["Parallel"])],
     targets: [
         // A header that says how large everything is, so that Swift needs no pointers.

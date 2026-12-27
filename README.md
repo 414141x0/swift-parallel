@@ -60,6 +60,6 @@ There is no `unsafe` in it, and it compiles as Embedded Swift with strict memory
 .package(url: "https://github.com/414141x0/swift-parallel.git", from: "0.1.0")
 ```
 
-and `.product(name: "Parallel", package: "swift-parallel")` to the target. Needs Swift 6.4, and macOS, iOS, tvOS or visionOS 27.
+and `.product(name: "Parallel", package: "swift-parallel")` to the target. Needs Swift 6.4, and macOS, iOS, tvOS, watchOS or visionOS 27.
 
 MIT licence.
