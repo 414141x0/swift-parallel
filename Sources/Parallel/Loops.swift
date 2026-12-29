@@ -9,6 +9,10 @@ import _Concurrency
 public enum Parallel {
     /// How many tasks can really run at the same time. Loops use as many, unless they are told otherwise.
     public static let cores = parallel_cores()
+    /// Number of performance (fast) CPU cores (e.g. P-cores on Apple Silicon).
+    public static let fastCores = parallel_fast_cores()
+    /// Number of CPU performance levels / cluster tiers (e.g. 2 for P+E Apple Silicon).
+    public static let performanceLevels = parallel_perf_levels()
 
     /// Runs the same closure several times at once, waits until all are done, and makes one value of what they return. The caller does one of
     /// them, so that something happens even if all threads are busy, and loops can be inside of loops. If some throw, one of their errors comes out.
@@ -113,7 +117,7 @@ extension Range<Int> {
     /// - Parameters:
     ///   - start: What each worker begins with. It mustn't change anything when it is combined.
     ///   - combine: Adds what another worker has. The order isn't known.
-    @concurrent public func concurrentReduce<T: Sendable>(into start: T, atLeast least: Int = 1, workers: Int = Parallel.cores, _ body: @Sendable (inout T, Int) -> Void, combine: @Sendable (inout T, T) -> Void) async -> T {
-        await work(atLeast: least, workers: workers, into: start) { own, r in for i in r { body(&own, i) } } combine: { combine(&$0, $1) }
+    @concurrent public func concurrentReduce<T: Sendable, E: Error>(into start: T, atLeast least: Int = 1, workers: Int = Parallel.cores, _ body: @Sendable (inout T, Int) throws(E) -> Void, combine: @Sendable (inout T, T) -> Void) async throws(E) -> T {
+        try await work(atLeast: least, workers: workers, into: start) { (own, r) throws(E) in for i in r { try body(&own, i) } } combine: { combine(&$0, $1) }
     }
 }
