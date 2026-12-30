@@ -2,7 +2,7 @@
 // Does something for many numbers on all cores.
 
 import CParallel
-import Synchronization
+import Sync
 import _Concurrency
 
 /// What all loops have in common.
