@@ -43,6 +43,13 @@ struct Found: Error, Equatable { let i: Int }
         }
         #expect(sums == [Int](repeating: 499_500, count: 100))
     }
+    @Test func `an error comes out of a sum with its own type`() async {
+        do throws(Found) {
+            _ = try await (0..<1_000_000).concurrentReduce(into: 0) { (sum, i) throws(Found) in if i == 500 { throw Found(i: i) }; sum += i } combine: { $0 += $1 }
+            Issue.record("There was an error")
+        } catch { #expect(error.i == 500) }
+        #expect(Parallel.fastCores >= 1 && Parallel.fastCores <= Parallel.cores)
+    }
     @MainActor @Test func `the main actor only waits`() async {
         let isMain = Atomic(false)
         await (0..<100).concurrentForEach { _ in if MainActor.isHere { isMain.store(true, ordering: .relaxed) } }

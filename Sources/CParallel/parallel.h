@@ -15,19 +15,11 @@ static inline long parallel_cores(void) {
     return sysctlbyname("hw.activecpu", &n, &size, 0, 0) == 0 && n > 0 ? n : 1;
 }
 
-/// How many performance (fast) cores are available (falls back to `parallel_cores()`).
+/// How many of the cores are fast ones. All, if there is only one kind.
 static inline long parallel_fast_cores(void) {
     int n = 0;
     size_t size = sizeof n;
-    if (sysctlbyname("hw.perflevel0.logicalcpu", &n, &size, 0, 0) == 0 && n > 0) { return n; }
-    return parallel_cores();
-}
-
-/// Number of heterogeneous CPU performance levels (e.g. 2 on Apple Silicon P+E clusters).
-static inline long parallel_perf_levels(void) {
-    int n = 0;
-    size_t size = sizeof n;
-    return sysctlbyname("hw.nperflevels", &n, &size, 0, 0) == 0 && n > 0 ? n : 1;
+    return sysctlbyname("hw.perflevel0.logicalcpu", &n, &size, 0, 0) == 0 && n > 0 ? n : parallel_cores();
 }
 
 /// Where some memory begins. It is only a number, and good for nothing but `parallel_part`.

@@ -2,17 +2,15 @@
 // Does something for many numbers on all cores.
 
 import CParallel
-import Sync
+import Synchronization
 import _Concurrency
 
 /// What all loops have in common.
 public enum Parallel {
     /// How many tasks can really run at the same time. Loops use as many, unless they are told otherwise.
     public static let cores = parallel_cores()
-    /// Number of performance (fast) CPU cores (e.g. P-cores on Apple Silicon).
+    /// How many of them are the fast ones. Work that everybody waits for at the end, in parts of the same size, is done sooner without the slow ones.
     public static let fastCores = parallel_fast_cores()
-    /// Number of CPU performance levels / cluster tiers (e.g. 2 for P+E Apple Silicon).
-    public static let performanceLevels = parallel_perf_levels()
 
     /// Runs the same closure several times at once, waits until all are done, and makes one value of what they return. The caller does one of
     /// them, so that something happens even if all threads are busy, and loops can be inside of loops. If some throw, one of their errors comes out.
@@ -112,6 +110,7 @@ extension Range<Int> {
         return all
     }
     /// Makes one value out of all numbers. Each worker has its own until the end, so that nobody waits for another one.
+    /// An error ends the others early.
     ///
     ///     let sum = await numbers.indices.concurrentReduce(into: 0, atLeast: 4096) { $0 += numbers[$1] } combine: { $0 += $1 }
     /// - Parameters:
