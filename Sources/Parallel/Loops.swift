@@ -9,6 +9,8 @@ import _Concurrency
 public enum Parallel {
     /// How many tasks can really run at the same time. Loops use as many, unless they are told otherwise.
     public static let cores = parallel_cores()
+    /// How many of them are the fast ones. Work that everybody waits for at the end, in parts of the same size, is done sooner without the slow ones.
+    public static let fastCores = parallel_fast_cores()
 
     /// Runs the same closure several times at once, waits until all are done, and makes one value of what they return. The caller does one of
     /// them, so that something happens even if all threads are busy, and loops can be inside of loops. If some throw, one of their errors comes out.
@@ -108,12 +110,13 @@ extension Range<Int> {
         return all
     }
     /// Makes one value out of all numbers. Each worker has its own until the end, so that nobody waits for another one.
+    /// An error ends the others early.
     ///
     ///     let sum = await numbers.indices.concurrentReduce(into: 0, atLeast: 4096) { $0 += numbers[$1] } combine: { $0 += $1 }
     /// - Parameters:
     ///   - start: What each worker begins with. It mustn't change anything when it is combined.
     ///   - combine: Adds what another worker has. The order isn't known.
-    @concurrent public func concurrentReduce<T: Sendable>(into start: T, atLeast least: Int = 1, workers: Int = Parallel.cores, _ body: @Sendable (inout T, Int) -> Void, combine: @Sendable (inout T, T) -> Void) async -> T {
-        await work(atLeast: least, workers: workers, into: start) { own, r in for i in r { body(&own, i) } } combine: { combine(&$0, $1) }
+    @concurrent public func concurrentReduce<T: Sendable, E: Error>(into start: T, atLeast least: Int = 1, workers: Int = Parallel.cores, _ body: @Sendable (inout T, Int) throws(E) -> Void, combine: @Sendable (inout T, T) -> Void) async throws(E) -> T {
+        try await work(atLeast: least, workers: workers, into: start) { (own, r) throws(E) in for i in r { try body(&own, i) } } combine: { combine(&$0, $1) }
     }
 }
