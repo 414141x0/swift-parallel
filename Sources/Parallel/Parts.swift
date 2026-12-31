@@ -1,45 +1,59 @@
 // Parallel/Parts.swift
-// Lets several tasks write into the same memory, each into a part of its own.
+// Lets many threads change the same memory, each a part of its own.
 
-import CParallel
+import Sync
 import _Concurrency
 
-extension MutableRawSpan {
-    /// Cuts memory into parts of the same size, and lets many tasks write at the same time, each into its own part. The last one may be shorter.
-    /// - Parameters:
-    ///   - size: How many bytes a part has.
-    ///   - body: Is given which bytes of the whole a part has, and the part itself.
-    @concurrent public mutating func concurrentForEach<E: Error>(partsOf size: Int, workers: Int = Parallel.cores, _ body: @Sendable (Range<Int>, inout MutableRawSpan) throws(E) -> Void) async throws(E) {
-        precondition(size > 0, "A part has at least one byte")
-        // All of this memory belongs to this call until it returns, and it only returns when all tasks have ended. Each part is given away once,
-        // by a counter, and none of them overlap. So everybody has what they write to for themselves.
-        let n = byteCount, address = parallel_address(&self)
-        try await (0..<(n + size - 1) / size).concurrentForEach(workers: workers) { (i) throws(E) in
-            let r = i * size..<min((i + 1) * size, n), owner: InlineArray<1, UInt8> = [0]
-            var part = parallel_part(owner.span.bytes, address + UInt(r.lowerBound), r.count)
-            try body(r, &part)
-        }
-    }
-}
-
-extension MutableSpan where Element: ConvertibleToBytes & ConvertibleFromBytes & BitwiseCopyable & Sendable {
-    /// Cuts memory into parts of the same size, and lets many tasks write at the same time, each into its own part. The last one may be shorter.
+extension MutableSpan where Element: Sendable & ~Copyable {
+    /// Cuts memory into parts of the same size, and changes many at the same time. The last one may be shorter.
     ///
     ///     var pixels = [UInt32](repeating: 0, count: width * height), all = pixels.mutableSpan
     ///     await all.concurrentForEach(partsOf: 16 * width) { place, rows in
     ///         for i in rows.indices { rows[i] = color(at: place.lowerBound + i) }
     ///     }
+    ///
+    /// Elements can be anything that may go to another thread, also what can't be copied. An error ends the others early.
     /// - Parameters:
     ///   - size: How many elements a part has. If there is little to do for each, there should be enough for some microseconds. And if tasks read
     ///     from objects, parts that need different ones are best: cores that count references to the same object wait for each other.
     ///   - workers: How many parts are in work at the same time.
     ///   - body: Is given which elements of the whole a part has, and the part itself.
-    @inlinable @concurrent public mutating func concurrentForEach<E: Error>(partsOf size: Int, workers: Int = Parallel.cores, _ body: @Sendable (Range<Int>, inout MutableSpan<Element>) throws(E) -> Void) async throws(E) {
-        let step = MemoryLayout<Element>.stride
-        var bytes = mutableBytes
-        try await bytes.concurrentForEach(partsOf: size * step, workers: workers) { (r, raw) throws(E) in
-            var part = MutableSpan(mutating: &raw)
-            try body(r.lowerBound / step..<r.upperBound / step, &part)
+    @concurrent public mutating func concurrentForEach<E: Error>(partsOf size: Int, workers: Int = Parallel.cores, _ body: @Sendable (Range<Int>, inout MutableSpan<Element>) throws(E) -> Void) async throws(E) {
+        let parts = (count + size - 1) / size
+        try await share(Portions(&self), parts, size, workers, body)
+    }
+    /// The same for code that isn't `async`: the thread works as well, and goes on when all are done.
+    public mutating func concurrentForEach<E: Error>(partsOf size: Int, workers: Int = Parallel.cores, _ body: @Sendable (Range<Int>, inout MutableSpan<Element>) throws(E) -> Void) throws(E) {
+        let parts = (count + size - 1) / size
+        try withPortions { portions throws(E) in
+            // Each number stands for one part. Which one it is doesn't matter.
+            try (0..<parts).concurrentForEach(workers: workers) { (_) throws(E) in try portions.takeOne(size, body) }
         }
+    }
+}
+
+extension MutableRawSpan {
+    /// Cuts bytes into parts of the same size, and changes many at the same time. The last one may be shorter.
+    @concurrent public mutating func concurrentForEach<E: Error>(partsOf size: Int, workers: Int = Parallel.cores, _ body: @Sendable (Range<Int>, inout MutableRawSpan) throws(E) -> Void) async throws(E) {
+        var bytes = MutableSpan<UInt8>(mutating: &self)
+        try await bytes.concurrentForEach(partsOf: size, workers: workers) { place, part throws(E) in var raw = part.mutableBytes; try body(place, &raw) }
+    }
+    /// The same for code that isn't `async`: the thread works as well, and goes on when all are done.
+    public mutating func concurrentForEach<E: Error>(partsOf size: Int, workers: Int = Parallel.cores, _ body: @Sendable (Range<Int>, inout MutableRawSpan) throws(E) -> Void) throws(E) {
+        var bytes = MutableSpan<UInt8>(mutating: &self)
+        try bytes.concurrentForEach(partsOf: size, workers: workers) { place, part throws(E) in var raw = part.mutableBytes; try body(place, &raw) }
+    }
+}
+
+@concurrent private func share<T: Sendable & ~Copyable, E: Error>(
+    _ portions: borrowing Portions<T>, _ parts: Int, _ size: Int, _ workers: Int, _ body: @Sendable (Range<Int>, inout MutableSpan<T>) throws(E) -> Void
+) async throws(E) {
+    try await (0..<parts).concurrentForEach(workers: workers) { (_) throws(E) in try portions.takeOne(size, body) }
+}
+
+extension Portions where Element: ~Copyable {
+    /// There is one for each number of a loop, so the loop decides who takes how many.
+    borrowing func takeOne<E: Error>(_ size: Int, _ body: (Range<Int>, inout MutableSpan<Element>) throws(E) -> Void) throws(E) {
+        _ = try takeNext(size) { place, part throws(E) in try body(place, &part); return true }
     }
 }

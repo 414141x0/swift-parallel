@@ -1,6 +1,6 @@
 import Darwin
 import Parallel
-import Synchronization
+import Sync
 import Testing
 
 struct Found: Error, Equatable { let i: Int }
