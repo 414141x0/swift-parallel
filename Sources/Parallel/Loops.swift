@@ -12,6 +12,15 @@ public enum Parallel {
     /// How many of them are the fast ones. Work that everybody waits for at the end, in parts of the same size, is done sooner without the slow ones.
     public static let fastCores = parallel_fast_cores()
 
+    /// Keeps threads that help with loops awake while `body` runs, because the next loop comes soon.
+    ///
+    ///     Parallel.inARow { for layer in layers { (0..<layer.count).concurrentForEach { layer.update($0) } } }
+    ///
+    /// - Parameter workers: How many threads the loops have, with the one that calls them.
+    ///
+    /// Waking a thread takes longer than many a loop. So if short loops follow each other, this makes all of them faster, but the cores have no rest in between. It is for loops that keep their thread.
+    public static func inARow<Result: ~Copyable, E: Error>(workers: Int = Parallel.cores, _ body: () throws(E) -> Result) throws(E) -> Result { try Crew.stayAwake(max(workers - 1, 0), body) }
+
     /// Runs the same closure several times at once, waits until all are done, and makes one value of what they return. The caller does one of
     /// them, so that something happens even if all threads are busy, and loops can be inside of loops. If some throw, one of their errors comes out.
     /// - Parameter isOver: Whether nothing is left to do. Whoever comes too late calls nobody else then.
@@ -91,7 +100,7 @@ extension Range<Int> {
         if workers < 2 { if !isEmpty { try body(&own, self) }; return own }
         let counter = Counter(self, atLeast: least, workers: workers)
         // A few numbers may each be a lot to do, so then they are called at once.
-        if count / least > workers * 4 {
+        if count / least > workers * 4, !Crew.isAwake {
             let begin = parallel_now()
             var n = least, time: UInt64 = 0
             while let r = counter.take({ _ in n }) {

@@ -22,10 +22,11 @@ enum Crew {
         @inline(never) func help(_ place: Place) -> Bool { job.withLock { $0 }?(place) ?? false }
         @inline(never) func leave() { if busy.wrappingSubtract(1, ordering: .acquiringAndReleasing).newValue == Self.sleeps { busy.wakeOne() } }
         @inline(never) func waitForAll() {
-            for _ in 0..<400 where busy.load(ordering: .acquiring) != 0 { HardwareSync.pause() }
-            var n = busy.load(ordering: .acquiring)
-            if n != 0 { n = busy.bitwiseOr(Self.sleeps, ordering: .acquiringAndReleasing).newValue }
-            while n & ~Self.sleeps != 0 { busy.wait(whileEqualTo: n); n = busy.load(ordering: .acquiring) }
+            var n = Crew.isAwake ? 10_000 : 400
+            while n > 0, busy.load(ordering: .acquiring) != 0 { HardwareSync.pause(); n -= 1 }
+            var left = busy.load(ordering: .acquiring)
+            if left != 0 { left = busy.bitwiseOr(Self.sleeps, ordering: .acquiringAndReleasing).newValue }
+            while left & ~Self.sleeps != 0 { busy.wait(whileEqualTo: left); left = busy.load(ordering: .acquiring) }
         }
     }
     private struct Open { let loop: Loop; var places: Int }
@@ -37,7 +38,7 @@ enum Crew {
         /// To be called as soon as there is something to do. Whoever comes too late for that shouldn't keep anybody waiting with calls to the system.
         func begin() {
             if urgency != before { parallel_set_urgency(urgency) }
-            if left > 0 { call(min(left, 2)) }
+            if left > 0 { call(left) }
         }
         /// Whether a more urgent loop waits for help. Who leaves for it says so, and gets the place back later or leaves it to others.
         var isNeededElsewhere: Bool { wanted.value.load(ordering: .relaxed) > urgency }
@@ -51,13 +52,22 @@ enum Crew {
     /// The most urgent of the loops that wait for help.
     private static let wanted = CacheAligned(Atomic<UInt32>(0))
 
+    /// How many are to stay awake between loops, because the next one comes soon.
+    private static let awake = CacheAligned(Atomic<Int>(0))
+    static var isAwake: Bool { awake.value.load(ordering: .relaxed) > 0 }
+    static func stayAwake<T: ~Copyable, E: Error>(_ others: Int, _ body: () throws(E) -> T) throws(E) -> T {
+        awake.value.wrappingAdd(others, ordering: .relaxed)
+        defer { awake.value.wrappingSubtract(others, ordering: .relaxed) }
+        return try body()
+    }
+
     /// Does `own`, while others do `job` as many times at once as there are cores left for it, up to `others`. Returns when all are done.
     static func run<E: Error>(others: Int, _ job: @Sendable (Place) -> Bool, own: () throws(E) -> Void) throws(E) {
         try withoutActuallyEscaping(job) { job throws(E) in
             let loop = Loop(job, parallel_urgency())
             board.withLock { $0.append(Open(loop: loop, places: others)); updateWanted($0) }
             news.value.wrappingAdd(1, ordering: .sequentiallyConsistent)
-            call(min(others, 2))
+            call(others)
             defer {
                 // From here on nobody joins. Those who are there are done soon, as nothing is left to do.
                 board.withLock { all in all.removeAll { $0.loop === loop }; updateWanted(all) }
@@ -73,9 +83,9 @@ enum Crew {
         for i in all.indices where all[i].places > 0 { most = max(most, all[i].loop.urgency) }
         wanted.value.store(most, ordering: .relaxed)
     }
-    /// Wakes some, or makes one. Each of them calls the next ones, so that all are there soon and nobody spends long on it.
-    private static func call(_ n: Int) {
-        for _ in 0..<n {
+    /// Wakes two at most, or makes them, if there aren't enough who look for something to do anyway. Each of them calls the next ones, so that all are there soon and nobody spends long on it.
+    private static func call(_ places: Int) {
+        for _ in 0..<max(min(places - looking.load(ordering: .sequentiallyConsistent), 2), 0) {
             if asleep.value.load(ordering: .sequentiallyConsistent) > 0 { news.value.wakeOne(); continue }
             var k = started.load(ordering: .relaxed)
             while k < Parallel.cores - 1 {
@@ -124,11 +134,12 @@ enum Crew {
                 urgency = parallel_urgency()
                 continue
             }
-            // The next loop often comes soon. Some look for it a little while, but not all, as others need cores as well.
-            if looking.wrappingAdd(1, ordering: .relaxed).newValue <= max(Parallel.cores / 3, 1) {
-                for _ in 0..<400 where news.value.load(ordering: .relaxed) == seen { HardwareSync.pause() }
-            }
-            looking.wrappingSubtract(1, ordering: .relaxed)
+            // The next loop often comes soon. Some look for it a little while, but not all, as others need cores as well. If somebody says that it comes, calls to the system would take
+            // longer than the loops, and as many as it needs keep looking. But who does nothing for too long sleeps all the same.
+            let place = looking.wrappingAdd(1, ordering: .sequentiallyConsistent).newValue
+            var n = place <= awake.value.load(ordering: .relaxed) ? 10_000 : place <= max(Parallel.cores / 3, 1) ? 400 : 0
+            while n > 0, news.value.load(ordering: .relaxed) == seen { HardwareSync.pause(); n -= 1 }
+            looking.wrappingSubtract(1, ordering: .sequentiallyConsistent)
             if news.value.load(ordering: .sequentiallyConsistent) != seen { continue }
             asleep.value.wrappingAdd(1, ordering: .sequentiallyConsistent)
             news.value.wait(whileEqualTo: seen)

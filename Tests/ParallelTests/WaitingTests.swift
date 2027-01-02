@@ -128,3 +128,21 @@ extension Waiting { @Suite(.serialized) struct Parts {
         #expect(a == (0..<100).map { UInt8($0) })
     }
 } }
+
+extension Waiting { @Suite(.serialized) struct InARow {
+    @Test func `short loops in a row do all of their work`() {
+        var a = [UInt32](repeating: 0, count: 4096), all = a.mutableSpan
+        let count = Parallel.inARow { () -> Int in
+            for _ in 0..<500 { all.concurrentForEach(partsOf: 256) { _, part in for i in part.indices { part[i] += 1 } } }
+            return 500
+        }
+        #expect(count == 500 && a.allSatisfy { $0 == 500 })
+    }
+    @Test func `errors come out, and loops go on afterwards`() {
+        #expect(throws: Found.self) { try Parallel.inARow(workers: 3) { () throws(Found) in try (0..<100).concurrentForEach { (i) throws(Found) in if i == 50 { throw Found(i: i) } } } }
+        let sum = Atomic(0)
+        Parallel.inARow { Parallel.inARow(workers: 2) { (0..<1000).concurrentForEach { _ = sum.wrappingAdd($0, ordering: .relaxed) } } }
+        let all = sum.load(ordering: .relaxed)
+        #expect(all == 499_500)
+    }
+} }

@@ -30,6 +30,7 @@ func draw(into image: inout Image) {
 - Loops can be inside of loops. Whoever calls one works as well, and never just waits for a thread.
 - Closures don't escape. They can use a `Span` from outside.
 - Parts of an array can be of anything that may go to another thread, also of what can't be copied: one parser, buffer or random generator for each thread, without a lock.
+- Waking a thread takes longer than many a loop. If short ones follow each other, `Parallel.inARow { … }` around them keeps the helpers awake: loops of 60 µs then got about 1.7 times as much done. The cores have no rest meanwhile, so it isn't for loops with pauses between them.
 - Helpers are as urgent as who calls. If a more urgent loop comes, they go there first.
 - An error ends the others early, and comes out with its type.
 - Nothing runs on the main actor, even if it calls.
@@ -72,7 +73,7 @@ Loops that wait have threads of their own, one for each core but one, which are 
 ## Add it
 
 ```swift
-.package(url: "https://github.com/414141x0/swift-parallel.git", from: "0.2.1")
+.package(url: "https://github.com/414141x0/swift-parallel.git", from: "0.2.2")
 ```
 
 and `.product(name: "Parallel", package: "swift-parallel")` to the target. Needs Swift 6.4, and macOS, iOS, tvOS, watchOS or visionOS 27.
